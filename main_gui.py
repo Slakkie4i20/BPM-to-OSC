@@ -92,6 +92,107 @@ class FlatToggleButton(_CentredLabelMixin, buttons.GenToggleButton):
         self.SetUseFocusIndicator(False)
 
 
+class BarTriggerDialog(wx.Dialog):
+    """Bar trigger settings: on/off, phrase length in bars, key, and a test press"""
+
+    def __init__(self, parent, enabled: bool, bars: int, key: str):
+        super().__init__(parent, title="Bar Trigger")
+        self.test_timer = None  # wx.CallLater of a running test countdown
+
+        outer = wx.BoxSizer(wx.VERTICAL)
+
+        self.check_enabled = wx.CheckBox(self, label="Press a key every N bars")
+        self.check_enabled.SetValue(enabled)
+        outer.Add(self.check_enabled, 0, wx.ALL, 15)
+
+        grid = wx.FlexGridSizer(cols=2, vgap=10, hgap=10)
+        grid.AddGrowableCol(1)
+
+        # bars: presets plus a custom number
+        grid.Add(wx.StaticText(self, label="Bars"), 0, wx.ALIGN_CENTER_VERTICAL)
+        bars_row = wx.BoxSizer(wx.HORIZONTAL)
+        self.choice_bars = wx.Choice(self, choices=[str(b) for b in BAR_PRESETS] + ["Custom"])
+        self.spin_bars = wx.SpinCtrl(self, min=1, max=BARS_MAX, initial=bars)
+        self.choice_bars.SetSelection(BAR_PRESETS.index(bars) if bars in BAR_PRESETS else len(BAR_PRESETS))
+        self.choice_bars.Bind(wx.EVT_CHOICE, self.on_choice_bars)
+        self.choice_bars.SetMinSize(wx.Size(self.choice_bars.GetTextExtent('Custom').width + 60, -1))
+        bars_row.Add(self.choice_bars, 0, wx.RIGHT, 10)
+        bars_row.Add(self.spin_bars, 0)
+        grid.Add(bars_row, 0)
+        self.on_choice_bars(None)
+
+        # key
+        grid.Add(wx.StaticText(self, label="Key"), 0, wx.ALIGN_CENTER_VERTICAL)
+        self.key_names = keystroke.KEY_NAMES
+        self.choice_key = wx.Choice(self, choices=[k.upper() if len(k) == 1 else k.capitalize()
+                                                   for k in self.key_names])
+        self.choice_key.SetSelection(self.key_names.index(key))
+        grid.Add(self.choice_key, 0)
+        outer.Add(grid, 0, wx.LEFT | wx.RIGHT | wx.EXPAND, 15)
+
+        info = wx.StaticText(self, label=(
+            "The key goes to the app that has keyboard focus, on the downbeat after N bars.\n"
+            "Bars count from START and RESYNC BAR, at the tempo sent to Resolume.\n"
+            "Only while running and switched on."))
+        info.SetForegroundColour(wx.SystemSettings.GetColour(wx.SYS_COLOUR_GRAYTEXT))
+        outer.Add(info, 0, wx.ALL, 15)
+
+        # test press after a countdown, to switch to Resolume meanwhile
+        self.button_test = wx.Button(self, label="Test key (in 3 s)")
+        self.button_test.Bind(wx.EVT_BUTTON, self.on_button_test)
+        outer.Add(self.button_test, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM, 15)
+
+        outer.Add(self.CreateStdDialogButtonSizer(wx.OK | wx.CANCEL), 0, wx.EXPAND | wx.ALL, 15)
+        self.SetSizerAndFit(outer)
+        self.CentreOnParent()
+
+    def on_choice_bars(self, event):
+        custom = self.choice_bars.GetSelection() == len(BAR_PRESETS)
+        self.spin_bars.Enable(custom)
+        if not custom:
+            self.spin_bars.SetValue(BAR_PRESETS[self.choice_bars.GetSelection()])
+
+    def selected_key(self) -> str:
+        return self.key_names[self.choice_key.GetSelection()]
+
+    def values(self):
+        """(enabled, bars, key)"""
+        return self.check_enabled.GetValue(), self.spin_bars.GetValue(), self.selected_key()
+
+    def on_button_test(self, event):
+        self.button_test.Disable()
+        self.test_countdown(3)
+
+    def test_countdown(self, seconds: int):
+        if not self:  # dialog closed meanwhile
+            return
+        if seconds > 0:
+            self.button_test.SetLabel(f"Sending in {seconds}…")
+            self.test_timer = wx.CallLater(1000, self.test_countdown, seconds - 1)
+            return
+        self.test_timer = None
+        key = self.selected_key()
+        if keystroke.is_trusted():
+            keystroke.press(key)
+            self.button_test.SetLabel(f"Sent {key.upper()}")
+        else:
+            self.button_test.SetLabel("Blocked: no Accessibility permission")
+        self.test_timer = wx.CallLater(2000, self.test_done)
+
+    def test_done(self):
+        if not self:
+            return
+        self.test_timer = None
+        self.button_test.SetLabel("Test key (in 3 s)")
+        self.button_test.Enable()
+
+    def cancel_test(self):
+        """Call before Destroy(), a pending countdown must not press the key later"""
+        if self.test_timer is not None:
+            self.test_timer.Stop()
+            self.test_timer = None
+
+
 class Main_Frame(wx.Frame):
     '''Frame Class
     '''
@@ -267,6 +368,24 @@ class Main_Frame(wx.Frame):
         """New beat or change (bar clock thread): bar 1..N, None while waiting for a tempo"""
         wx.CallAfter(self.show_bar_counter, bar)
 
+    def on_button_settings(self, event):
+        """Bar trigger settings dialog"""
+        dialog = BarTriggerDialog(self, self.bar_trigger_enabled, self.bar_trigger_bars, self.bar_trigger_key)
+        if not self.bar_trigger_ready():
+            for child in dialog.GetChildren():
+                if child.GetId() != wx.ID_CANCEL:
+                    child.Disable()
+            dialog.SetTitle("Bar Trigger (macOS only)")
+        if dialog.ShowModal() == wx.ID_OK:
+            enabled, bars, key = dialog.values()
+            self.bar_trigger_key = key
+            if bars != self.bar_trigger_bars:
+                self.bar_trigger_bars = bars
+                self.bar_runner.set_bars(bars)
+            self.set_bar_trigger_enabled(enabled)  # saves and redraws
+        dialog.cancel_test()
+        dialog.Destroy()
+
     def on_button_bar_trigger(self, event):
         self.set_bar_trigger_enabled(self.button_bar_trigger.GetValue())
 
@@ -389,7 +508,16 @@ class Main_Frame(wx.Frame):
         self.ip_stuff_sizer.Add(self.button_ping, 0, wx.RIGHT | wx.LEFT | wx.ALIGN_CENTER_VERTICAL, border=5)
         self.Bind(wx.EVT_BUTTON, self.on_button_ping, self.button_ping)
         
-        sizer.Add(self.ip_stuff_sizer, pos=(0, 0), span=(2, 4), flag=wx.EXPAND | wx.TOP | wx.LEFT | wx.RIGHT, border=10)
+        # Settings (bar trigger), top right
+        top_row = wx.BoxSizer(wx.HORIZONTAL)
+        top_row.Add(self.ip_stuff_sizer, 1, wx.EXPAND)
+        self.button_settings = self.new_button(panel, '⚙')
+        self.button_settings.SetFont(wx.Font(22, family=wx.DEFAULT, style=wx.NORMAL, weight=wx.NORMAL))
+        self.button_settings.SetMinSize(wx.Size(48, 48))
+        self.button_settings.SetToolTip('Bar trigger settings')
+        self.Bind(wx.EVT_BUTTON, self.on_button_settings, self.button_settings)
+        top_row.Add(self.button_settings, 0, wx.LEFT | wx.TOP, border=10)
+        sizer.Add(top_row, pos=(0, 0), span=(2, 4), flag=wx.EXPAND | wx.TOP | wx.LEFT | wx.RIGHT, border=10)
         #sizer.Add(self.ip_stuff_sizer, pos=(1, 0), span=(1, 4), flag=wx.EXPAND, border=10)
 
         # Title Open File
