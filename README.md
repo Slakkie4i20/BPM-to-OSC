@@ -10,7 +10,7 @@ The app detects the beats per minute from an audio input and sending (custom) OS
 
 
 If you want to change the OSC commands that are sent or any problems occur, edit or delete the
-`%Appdata%\Roaming\BPMtoOSC\lastsession.ini` file.
+`%Appdata%\Roaming\BPMSync\lastsession.ini` file.
 
 
 <a href="url"><img src="https://user-images.githubusercontent.com/8715042/204784228-d0d6669f-5fe1-4689-aa9a-840369e1eebe.gif" align="center" width="500" ></a>
@@ -68,9 +68,11 @@ Start the app with:
 
 ### Config file
 
-`~/Library/Application Support/BPMtoOSC/lastsession.ini`
+`~/Library/Application Support/BPMSync/lastsession.ini`
 
 It has the same content as on Windows. Edit it to change the OSC commands, or delete it to reset to the defaults.
+
+On the first start, when the `BPMSync` folder doesn't exist yet, BPM Sync copies `lastsession.ini` from BPMtoOSC's folder (`~/Library/Application Support/BPMtoOSC/`, or `%Appdata%\Roaming\BPMtoOSC\` on Windows) if there is one. BPMtoOSC's own file is never moved or changed, and after that first start the two apps keep separate settings.
 
 ### Microphone permission
 

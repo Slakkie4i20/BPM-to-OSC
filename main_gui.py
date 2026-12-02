@@ -15,6 +15,7 @@
 import sys
 from os import remove, system
 from pathlib import Path
+from shutil import copyfile
 from subprocess import call
 from platform import system
 from time import time
@@ -88,9 +89,11 @@ class Main_Frame(wx.Frame):
     sel_msg_frame = None
     sel_bus_frame = None
     if sys.platform == "darwin":
-        CONF_PATH = Path(Path.home(), "Library/Application Support/BPMtoOSC/lastsession.ini")
+        CONF_PATH = Path(Path.home(), "Library/Application Support/BPMSync/lastsession.ini")
+        OLD_CONF_PATH = Path(Path.home(), "Library/Application Support/BPMtoOSC/lastsession.ini")
     else:
-        CONF_PATH = Path(Path.home(), "AppData/Roaming/BPMtoOSC/lastsession.ini")
+        CONF_PATH = Path(Path.home(), "AppData/Roaming/BPMSync/lastsession.ini")
+        OLD_CONF_PATH = Path(Path.home(), "AppData/Roaming/BPMtoOSC/lastsession.ini")
     #CONF_PATH = Path("lastsession.ini")
 
     def __init__(self, parent=None):
@@ -137,6 +140,7 @@ class Main_Frame(wx.Frame):
         self.led_counter = 3
         self.connection_ok = None  # last ping result, None = not pinged yet
 
+        self.Copy_BPMtoOSC_ini()
         self.Read_LastSession_ini()
         self.InitUI()
 
@@ -161,6 +165,20 @@ class Main_Frame(wx.Frame):
             # print(avg)
             self.peak_meter.SetData(avg, 0, 1)
             pass
+
+    def Copy_BPMtoOSC_ini(self):
+        """First run of BPM Sync (no settings folder yet): start from the settings
+        of an installed BPMtoOSC, if there are any. Only copies, BPMtoOSC's own
+        file is never moved or changed.
+        """
+        if self.CONF_PATH.parent.exists() or not self.OLD_CONF_PATH.is_file():
+            return
+        try:
+            self.CONF_PATH.parent.mkdir(parents=True)
+            copyfile(self.OLD_CONF_PATH, self.CONF_PATH)
+            print(f"Copied settings from {self.OLD_CONF_PATH}")
+        except OSError as e:
+            print(f"Could not copy settings from {self.OLD_CONF_PATH}: {e}")
 
     def Read_LastSession_ini(self):
         """Reading / creating lastsession.ini
