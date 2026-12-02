@@ -93,3 +93,46 @@ If Resolume runs on the same Mac, use `127.0.0.1` as the IP.
 
 This prints every OSC message BPM Sync sends and converts the tempo value back to BPM.
 **Only run it while testing:** it binds the same port Resolume listens on, so only one of the two can receive the messages. Stop it with Ctrl+C before a show.
+
+### Bar trigger
+
+BPM Sync can press a key every N bars, for example to launch the next clip in Resolume on a phrase boundary.
+The key goes to **whichever app has keyboard focus**, so keep Resolume in front while it is on.
+
+- **⚙** (top right) opens the settings: on/off, the number of bars (4, 8, 16, 32, 64 or a custom number up to 256) and the key (A–Z, 0–9, Space, F1–F12, default **W**).
+- **BAR TRIGGER ON / OFF** under the beat LEDs switches it quickly. While it's on, the button is amber. Next to it, the counter shows the current bar, e.g. **Bar 5/16**, and flashes when the key is pressed.
+- **Test key** in the settings presses the selected key once after a 3-second countdown, so you can switch to Resolume and check what it does.
+- Everything is off by default. The key is only pressed while BPM Sync is running (between START and STOP) and the bar trigger is on. Test key is the only exception.
+
+How bars are counted:
+
+- The counter models Resolume's own tempo clock, not the detected beats. Bar 1 starts at START (as soon as the first tempo has been sent) and at **RESYNC BAR**, the same moment Resolume resets its bar. It then advances at the tempo that was last sent to Resolume, 4 beats per bar. Missed or quiet beats (breakdowns) therefore don't make it drift.
+- The key is pressed on the downbeat after N complete bars: Bar 16/16 → key → Bar 1/16.
+- **Tempo changes** (TAP, +1/-1, x2, /2, the 1/2 button, sync on/off, drift of the detected tempo) only change the speed from the moment the new tempo is sent. The position in the bar carries on. With 1/2 on, Resolume gets half the tempo, so the bars are twice as long, as they are in Resolume.
+- **TAP does not realign the bar** (it doesn't in Resolume either). To realign, press RESYNC BAR on a downbeat.
+- Changing the number of bars while running re-maps the position, counted from the last RESYNC BAR (bar 20 is 4/16 or 20/32). It never presses the key by itself.
+
+The settings are saved in the `[BAR_TRIGGER]` section of `lastsession.ini` (`enabled`, `bars`, `key`).
+
+#### Accessibility permission
+
+macOS only delivers key presses from another app if that app is allowed under **System Settings → Privacy & Security → Accessibility**. Without it the key presses are dropped silently, so BPM Sync checks this permission. While the bar trigger is on and the permission is missing, it shows a red hint with an **Open Accessibility Settings** button. The settings dialog always shows the current state.
+
+- **BPM Sync.app:** allow **BPM Sync**.
+- **From source** (`./run_mac.sh`): allow the app you start it from (Terminal, iTerm, VS Code, ...), as with the microphone permission.
+- **After every rebuild** of the app, the old entry no longer applies, because macOS ties it to the app's ad-hoc signature. Remove BPM Sync from the list and allow it again, or reset it with `tccutil reset Accessibility io.github.slakkie4i20.bpmsync`.
+- If the hint is gone but no key arrives, quit and restart BPM Sync.
+
+Limits:
+
+- Keys are sent as key positions on a US keyboard layout. On other layouts (e.g. AZERTY) some letters and digits land on a different character. Space and F1–F12 work on any layout.
+- While an app has **Secure Keyboard Entry** on (Terminal's menu option, password fields), macOS may block the key presses.
+- Modifier keys are never sent along. Holding ⌘ while the key fires still sends a plain W, not ⌘W.
+
+### Tests
+
+```sh
+.venv/bin/python -m unittest discover tests
+```
+
+Covers the bar counter (timing, tempo changes, RESYNC, halftime) and the key events. The tests never post a key press.
