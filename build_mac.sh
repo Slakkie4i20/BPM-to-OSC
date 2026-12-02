@@ -20,6 +20,14 @@ echo "==> Building $APP"
 rm -rf build dist
 "$PY" -m PyInstaller --noconfirm --clean BPMSync.spec
 
+echo "==> Checking that the bar trigger's pyobjc modules are bundled"
+for mod in _CoreGraphics _HIServices; do
+    if [ -z "$(find "$APP" -name "$mod.*.so" -print -quit)" ]; then
+        echo "ERROR: $mod (pyobjc) is missing from the bundle, see requirements.txt" >&2
+        exit 1
+    fi
+done
+
 echo "==> Checking that no binary links to Homebrew or the venv"
 macho_files=$(mktemp)
 bad_links=$(mktemp)

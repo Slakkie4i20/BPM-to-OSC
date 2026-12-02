@@ -10,3 +10,6 @@ numpy==1.26.4
 PyAudio==0.2.14
 python-osc==1.8.0
 wxPython==4.2.3
+# bar trigger: global key presses (Quartz) and the Accessibility check (HIServices)
+pyobjc-framework-ApplicationServices==13.1; sys_platform == "darwin"
+pyobjc-framework-Quartz==13.1; sys_platform == "darwin"

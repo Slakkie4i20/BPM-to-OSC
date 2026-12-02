@@ -6,7 +6,8 @@ a = Analysis(
     pathex=[],
     binaries=[],
     datas=[],
-    hiddenimports=[],
+    # keystroke.py: pyobjc loads framework wrappers lazily, make sure they are bundled
+    hiddenimports=['Quartz', 'Quartz.CoreGraphics', 'HIServices'],
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
