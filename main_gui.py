@@ -92,6 +92,21 @@ class FlatToggleButton(_CentredLabelMixin, buttons.GenToggleButton):
         self.SetUseFocusIndicator(False)
 
 
+def accessibility_app_name(short=False) -> str:
+    """The app that needs the Accessibility permission to send key presses"""
+    if getattr(sys, "frozen", False):
+        return "BPM Sync"
+    if short:
+        return "your terminal / VS Code"
+    return "the app you started BPM Sync from (Terminal, VS Code, ...)"
+
+
+def open_accessibility_settings(event=None):
+    """Adds this app to the Accessibility list (macOS shows its own prompt once) and opens it"""
+    keystroke.request_trust()
+    keystroke.open_accessibility_settings()
+
+
 class BarTriggerDialog(wx.Dialog):
     """Bar trigger settings: on/off, phrase length in bars, key, and a test press"""
 
@@ -137,14 +152,47 @@ class BarTriggerDialog(wx.Dialog):
         info.SetForegroundColour(wx.SystemSettings.GetColour(wx.SYS_COLOUR_GRAYTEXT))
         outer.Add(info, 0, wx.ALL, 15)
 
+        # Accessibility permission, without it macOS drops the key presses silently
+        self.text_permission = wx.StaticText(self, label='')
+        self.text_permission.SetFont(self.text_permission.GetFont().Bold())
+        outer.Add(self.text_permission, 0, wx.LEFT | wx.RIGHT, 15)
+        self.button_permission = wx.Button(self, label='Open Accessibility Settings')
+        self.button_permission.Bind(wx.EVT_BUTTON, open_accessibility_settings)
+        outer.Add(self.button_permission, 0, wx.LEFT | wx.RIGHT | wx.TOP, 15)
+        outer.AddSpacer(15)
+        self.Bind(wx.EVT_ACTIVATE, self.on_activate)  # back from System Settings
+
         # test press after a countdown, to switch to Resolume meanwhile
         self.button_test = wx.Button(self, label="Test key (in 3 s)")
         self.button_test.Bind(wx.EVT_BUTTON, self.on_button_test)
         outer.Add(self.button_test, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM, 15)
 
         outer.Add(self.CreateStdDialogButtonSizer(wx.OK | wx.CANCEL), 0, wx.EXPAND | wx.ALL, 15)
-        self.SetSizerAndFit(outer)
+        self.SetSizer(outer)
+        self.update_permission()
         self.CentreOnParent()
+
+    def on_activate(self, event):
+        event.Skip()
+        if event.GetActive():
+            self.update_permission()
+
+    def update_permission(self):
+        if not self:
+            return
+        parent = self.GetParent()
+        if keystroke.is_trusted():
+            self.text_permission.SetLabel("✓ Accessibility permission granted")
+            self.text_permission.SetForegroundColour(parent.status_ok)
+            self.button_permission.Hide()
+        else:
+            self.text_permission.SetLabel(
+                "✗ No Accessibility permission: macOS blocks the key presses.\n"
+                f"Allow {accessibility_app_name()} under\n"
+                "System Settings → Privacy && Security → Accessibility.")
+            self.text_permission.SetForegroundColour(parent.status_error)
+            self.button_permission.Show()
+        self.Fit()
 
     def on_choice_bars(self, event):
         custom = self.choice_bars.GetSelection() == len(BAR_PRESETS)
@@ -263,6 +311,10 @@ class Main_Frame(wx.Frame):
 
         self.Centre()  # centre window on screen
 
+        # bar trigger: tell the user if macOS would drop the key presses
+        self.update_permission_banner()
+        self.Bind(wx.EVT_ACTIVATE, self.on_activate)  # re-check when back from System Settings
+
         # follow light / dark mode switches (e.g. automatic appearance at sunset)
         if IS_MAC:
             self.Bind(wx.EVT_SYS_COLOUR_CHANGED, self.on_sys_colour_changed)
@@ -359,6 +411,7 @@ class Main_Frame(wx.Frame):
             return
         if not keystroke.is_trusted():
             print("Bar trigger: no Accessibility permission, key not sent")
+            wx.CallAfter(self.update_permission_banner)
             return
         keystroke.press(self.bar_trigger_key)
         print(f"Bar trigger: pressed {self.bar_trigger_key}")
@@ -394,6 +447,29 @@ class Main_Frame(wx.Frame):
         self.bar_trigger_enabled = enabled
         self.Save_BarTrigger_settings()
         self.show_bar_trigger_state()
+        self.update_permission_banner()
+
+    def on_activate(self, event):
+        event.Skip()
+        if event.GetActive():
+            self.update_permission_banner()
+
+    def update_permission_banner(self):
+        """Red hint with a settings button while the bar trigger is on without permission (GUI thread)"""
+        if not self:
+            return
+        self.text_permission.SetForegroundColour(self.status_error)
+        show = self.bar_trigger_enabled and self.bar_trigger_ready() and not keystroke.is_trusted()
+        if self.bar_trigger_sizer.IsShown(self.permission_row) == show:
+            return
+        self.bar_trigger_sizer.Show(self.permission_row, show)
+        self.panel.Layout()
+        # grow the window if the banner doesn't fit
+        needed = self.panel.GetSizer().GetMinSize()
+        self.SetMinClientSize(needed)
+        client = self.GetClientSize()
+        if client.height < needed.height or client.width < needed.width:
+            self.SetClientSize(wx.Size(max(client.width, needed.width), max(client.height, needed.height)))
 
     def bar_trigger_key_label(self) -> str:
         """W, SPACE, F5"""
@@ -449,6 +525,7 @@ class Main_Frame(wx.Frame):
         """
 
         panel = wx.Panel(self)
+        self.panel = panel
         sizer = wx.GridBagSizer(14, 4)
         
         # 7seg background blink
@@ -592,6 +669,19 @@ class Main_Frame(wx.Frame):
         self.text_bar_counter.SetMinSize(self.text_bar_counter.GetTextExtent(f'Bar {BARS_MAX}/{BARS_MAX}'))
         bar_trigger_row.Add(self.text_bar_counter, 1, wx.ALIGN_CENTER_VERTICAL)
         self.bar_trigger_sizer.Add(bar_trigger_row, 0, wx.EXPAND)
+
+        # shown while the bar trigger is on but macOS would drop its key presses
+        self.permission_row = wx.BoxSizer(wx.HORIZONTAL)
+        self.text_permission = wx.StaticText(panel, label=(
+            f"Key presses are blocked: allow {accessibility_app_name(short=True)}\n"
+            "in Privacy && Security → Accessibility"))
+        self.text_permission.SetFont(self.text_permission.GetFont().Bold())
+        self.permission_row.Add(self.text_permission, 1, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 10)
+        button_permission = wx.Button(panel, label='Open Accessibility Settings')
+        button_permission.Bind(wx.EVT_BUTTON, open_accessibility_settings)
+        self.permission_row.Add(button_permission, 0, wx.ALIGN_CENTER_VERTICAL)
+        self.bar_trigger_sizer.Add(self.permission_row, 0, wx.EXPAND | wx.TOP, 8)
+        self.bar_trigger_sizer.Hide(self.permission_row)
         if not self.bar_trigger_ready():
             self.button_bar_trigger.Disable()
             self.button_bar_trigger.SetToolTip('The bar trigger is only available on macOS')
@@ -1118,6 +1208,8 @@ class Main_Frame(wx.Frame):
             self.set_button_colours(button)
         self.on_ip_text(None)
         self.show_bar_trigger_state()
+        self.update_permission_banner()
+        self.text_permission.Refresh()
 
     def new_button(self, parent, label: str):
         """Creates a push button, self drawn on macOS where native buttons don't stretch vertically
