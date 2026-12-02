@@ -46,7 +46,7 @@ coll = COLLECT(
 app = BUNDLE(
     coll,
     name='BPM Sync.app',
-    icon=None,
+    icon='assets/BPMSync.icns',  # make_icon.sh
     bundle_identifier='io.github.slakkie4i20.bpmsync',
     info_plist={
         'CFBundleName': 'BPM Sync',
