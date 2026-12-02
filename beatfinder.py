@@ -128,7 +128,7 @@ class BeatDetector:
                     self.parent.update_bpm_display(self.bpm, send_to="live", Blink=True)
                     
                     if self.parent.beat_divider == 1:
-                        self.client.send_osc(self.parent.config['OSC']['BPM_ADRESS'], self.bpm, map_to_resolume=True)
+                        self.parent.send_tempo(self.bpm)
                         
                         self.parent.update_bpm_display(self.bpm, send_to="send", Blink=True) # send bpm to send display
                         
@@ -136,7 +136,7 @@ class BeatDetector:
 
                     
                     elif (self.beat_counter + 1) % self.parent.beat_divider == 0:
-                        self.client.send_osc(self.parent.config['OSC']['BPM_ADRESS'], self.bpm // self.parent.beat_divider, map_to_resolume=True)
+                        self.parent.send_tempo(self.bpm // self.parent.beat_divider)
                         
                         self.parent.update_bpm_display(self.bpm // self.parent.beat_divider, send_to="send", Blink=True) # send bpm to send display
                         

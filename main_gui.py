@@ -23,7 +23,9 @@ from threading import Thread, Event
 
 # local
 from sevensegment import SevenSegmentDisp
+import bar_clock
 import beatfinder
+import keystroke
 import osc_client
 
 import configparser
@@ -43,6 +45,10 @@ SYNC_ON_COLOUR = wx.Colour(0, 140, 0)
 SYNC_OFF_COLOUR = wx.Colour(200, 0, 0)
 # START/STOP while running, deliberately not red (red = sync off)
 RUNNING_COLOUR = wx.Colour(0, 95, 180)
+
+# bar trigger: phrase lengths offered in the settings, custom lengths up to BARS_MAX
+BAR_PRESETS = (4, 8, 16, 32, 64)
+BARS_MAX = 256
 
 
 def button_face_colour():
@@ -142,6 +148,12 @@ class Main_Frame(wx.Frame):
 
         self.Copy_BPMtoOSC_ini()
         self.Read_LastSession_ini()
+        self.Read_BarTrigger_settings()
+
+        # Bar trigger: counts bars at the tempo sent to Resolume, presses a key every N bars
+        self.bar_runner = bar_clock.BarClockRunner(self.bar_trigger_bars,
+                                                   on_phrase=self.on_bar_phrase,
+                                                   on_update=self.on_bar_update)
         self.InitUI()
 
         self.Centre()  # centre window on screen
@@ -198,6 +210,57 @@ class Main_Frame(wx.Frame):
                 print("Error reading config file. Deleting and creating new one.")
                 remove(self.CONF_PATH)
                 self.Read_LastSession_ini()
+
+    def Read_BarTrigger_settings(self):
+        """Bar trigger settings from [BAR_TRIGGER], invalid or missing values fall back to
+        the defaults: off, 16 bars, key "w"
+        """
+        if not self.config.has_section('BAR_TRIGGER'):
+            self.config['BAR_TRIGGER'] = {}
+        section = self.config['BAR_TRIGGER']
+
+        enabled = section.get('enabled', 'false').strip().lower()
+        self.bar_trigger_enabled = enabled in ('1', 'yes', 'true', 'on')
+
+        bars = section.get('bars', '').strip()
+        self.bar_trigger_bars = int(bars) if bars.isdigit() and 1 <= int(bars) <= BARS_MAX else 16
+
+        key = section.get('key', '').strip()
+        self.bar_trigger_key = key if key in keystroke.KEYS else keystroke.DEFAULT_KEY
+
+        self.Save_BarTrigger_settings()
+
+    def Save_BarTrigger_settings(self):
+        """Into self.config, written to lastsession.ini on close"""
+        self.config['BAR_TRIGGER'] = {'enabled': str(self.bar_trigger_enabled).lower(),
+                                      'bars': str(self.bar_trigger_bars),
+                                      'key': self.bar_trigger_key}
+
+    def send_tempo(self, bpm):
+        """Sends the tempo to Resolume (any thread). The bar clock follows exactly what was
+        sent, so 1/2, sync on/off, TAP and +1/-1/x2/:2 change its speed like Resolume's.
+        """
+        self.osc_client.send_osc(self.config['OSC']['BPM_ADRESS'], bpm, map_to_resolume=True)
+        if 20 < bpm < 500:  # send_osc drops other values
+            self.bar_runner.set_bpm(bpm)
+
+    def bar_trigger_ready(self) -> bool:
+        """Key presses are possible here (macOS with pyobjc)"""
+        return IS_MAC and keystroke.available()
+
+    def on_bar_phrase(self):
+        """End of a phrase (bar clock thread): press the key, never while stopped or disabled"""
+        if not (self.running and self.bar_trigger_enabled and self.bar_trigger_ready()):
+            return
+        if not keystroke.is_trusted():
+            print("Bar trigger: no Accessibility permission, key not sent")
+            return
+        keystroke.press(self.bar_trigger_key)
+        print(f"Bar trigger: pressed {self.bar_trigger_key}")
+
+    def on_bar_update(self, bar):
+        """New beat or change (bar clock thread): bar 1..N, None while waiting for a tempo"""
+        pass
 
     def InitUI(self):
         """Actual GUI Setup of main config Window
@@ -603,6 +666,9 @@ class Main_Frame(wx.Frame):
         # reset bar animation
         self.next_led(reset=True)
 
+        # bar trigger counts from here, like Resolume
+        self.bar_runner.resync()
+
         # reset bpm timer
         self.resync = True
         self.bpm_thread_wait_and_terminate.set()
@@ -656,10 +722,15 @@ class Main_Frame(wx.Frame):
 
             self.running = True
 
+            # bar 1 starts now. With sync on the tempo comes with the first detected beat, with sync
+            # off Resolume already has send_bpm (the send thread only sends changes)
+            self.bar_runner.start(bpm=None if self.sync else self.send_bpm)
+
         else:
             print("Stopping")
 
             self.running = False
+            self.bar_runner.stop()
 
             # delete worker instances
             self.beatfinder.close()
@@ -992,7 +1063,7 @@ class Main_Frame(wx.Frame):
             #self.osc_client.send_osc("/composition/tempocontroller/tempo", self.send_bpm, map_to_resolume=True)
 
             if prev_bpm != self.send_bpm:
-                self.osc_client.send_osc(self.config['OSC']['BPM_ADRESS'], self.send_bpm, map_to_resolume=True)
+                self.send_tempo(self.send_bpm)
                 self.update_bpm_display(self.send_bpm, send_to="send", Blink=True) # send bpm to send display
                 prev_bpm = self.send_bpm
                 
@@ -1018,6 +1089,7 @@ class Main_Frame(wx.Frame):
 
         # stop audio stream and the no-sync send thread so the process can exit
         self.running = False
+        self.bar_runner.stop()
         self.bpm_thread_wait_and_terminate.set()
         self.uv_timer.Stop()
         if self.beatfinder:
