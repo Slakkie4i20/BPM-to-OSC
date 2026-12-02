@@ -1,5 +1,5 @@
 #!/bin/sh
-# Developer fallback: start BPMtoOSC on macOS from the repo's .venv (setup: README section "macOS")
+# Developer fallback: start BPM Sync on macOS from the repo's .venv (setup: README section "macOS")
 cd "$(dirname "$0")" || exit 1
 
 if [ ! -f .venv/bin/activate ]; then

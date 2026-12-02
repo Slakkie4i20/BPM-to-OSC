@@ -100,7 +100,7 @@ class Main_Frame(wx.Frame):
         """
         # wx.Frame init
         style_dep = wx.DEFAULT_FRAME_STYLE ^ wx.MAXIMIZE_BOX  # ^ wx.RESIZE_BORDER
-        super(Main_Frame, self).__init__(parent, title="BPMtoOSC", style=style_dep)
+        super(Main_Frame, self).__init__(parent, title="BPM Sync", style=style_dep)
 
         # Config Setup
         self.config = configparser.ConfigParser()
@@ -989,7 +989,7 @@ class Main_Frame(wx.Frame):
         """Ask User if event can be vetoed (No force close event).
         """
         if self.running:
-            if wx.MessageBox("Do you really want to close BPMtoOSC?",
+            if wx.MessageBox("Do you really want to close BPM Sync?",
                              "Please confirm",
                              wx.ICON_QUESTION | wx.YES_NO) != wx.YES:
                 try:

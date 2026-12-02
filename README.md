@@ -1,4 +1,7 @@
-# BPMtoOSC
+# BPM Sync
+
+BPM Sync is a fork of BPMtoOSC. It has its own app name, bundle ID and settings folder, so it can be installed next to BPMtoOSC without affecting it.
+
 Finally an easy, reliable and free way to keep the Resolume BPM in sync.
 Just open the program, enter your resolume IP, set your audio input and hit start!
 
@@ -45,6 +48,16 @@ Why it has to be done this way:
 - **PyAudio** has no macOS wheels. It is built against Homebrew's PortAudio, which isn't on the compiler's default search path on Apple Silicon (`/opt/homebrew`).
 - **aubio** has no wheels either. It has to be built against the numpy 1.x that is already installed (`--no-build-isolation`); otherwise pip builds it against numpy 2, which aubio 0.4.9 doesn't support. Current clang also rejects a const-only function pointer mismatch in aubio's `ufuncs.c`. The `CFLAGS` turn that error back into a warning; the mismatch is harmless.
 
+### Building the app
+
+```sh
+./build_mac.sh
+```
+
+builds `dist/BPM Sync.app` and `dist/BPMSync.dmg` (bundle ID `io.github.slakkie4i20.bpmsync`). Drag the app to Applications from the DMG; an installed BPMtoOSC.app is left alone.
+
+### Running from source
+
 Start the app with:
 
 ```sh
@@ -61,13 +74,13 @@ It has the same content as on Windows. Edit it to change the OSC commands, or de
 
 ### Microphone permission
 
-The first time BPMtoOSC opens an audio input, macOS asks for microphone access for the app you launched it from (Terminal, iTerm, VS Code, ...).
+The first time BPM Sync opens an audio input, macOS asks for microphone access for the app you launched it from (Terminal, iTerm, VS Code, ...).
 If access is denied there is no error message: the level meter stays empty and no beats are detected.
 To fix it, allow that app under **System Settings → Privacy & Security → Microphone** and restart it.
 
 ### Resolume
 
-Enable OSC input in Resolume's preferences (OSC tab) and make sure its incoming port matches the port set in BPMtoOSC (default **7000**).
+Enable OSC input in Resolume's preferences (OSC tab) and make sure its incoming port matches the port set in BPM Sync (default **7000**).
 If Resolume runs on the same Mac, use `127.0.0.1` as the IP.
 
 ### Testing without Resolume
@@ -76,5 +89,5 @@ If Resolume runs on the same Mac, use `127.0.0.1` as the IP.
 .venv/bin/python osc_listen.py            # default 127.0.0.1 7000, or: osc_listen.py <ip> <port>
 ```
 
-This prints every OSC message BPMtoOSC sends and converts the tempo value back to BPM.
+This prints every OSC message BPM Sync sends and converts the tempo value back to BPM.
 **Only run it while testing:** it binds the same port Resolume listens on, so only one of the two can receive the messages. Stop it with Ctrl+C before a show.

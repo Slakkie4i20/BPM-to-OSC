@@ -1,12 +1,12 @@
 #!/bin/sh
-# Builds dist/BPMtoOSC.app and dist/BPMtoOSC.dmg on macOS (Apple Silicon).
+# Builds "dist/BPM Sync.app" and dist/BPMSync.dmg on macOS (Apple Silicon).
 # Needs the .venv from the README section "macOS".
 set -eu
 cd "$(dirname "$0")"
 ROOT=$(pwd)
 PY=.venv/bin/python
-APP=dist/BPMtoOSC.app
-DMG=dist/BPMtoOSC.dmg
+APP="dist/BPM Sync.app"
+DMG=dist/BPMSync.dmg
 
 if [ ! -x "$PY" ]; then
     echo "No .venv found in $ROOT, see the README section \"macOS\" for setup." >&2
@@ -18,7 +18,7 @@ echo "==> Installing PyInstaller"
 
 echo "==> Building $APP"
 rm -rf build dist
-"$PY" -m PyInstaller --noconfirm --clean BPMtoOSC.spec
+"$PY" -m PyInstaller --noconfirm --clean BPMSync.spec
 
 echo "==> Checking that no binary links to Homebrew or the venv"
 macho_files=$(mktemp)
@@ -44,7 +44,7 @@ min_macos=$(while read -r f; do otool -l "$f" | awk '/minos/ {print $2}'; done <
 plist_min=$(/usr/libexec/PlistBuddy -c "Print :LSMinimumSystemVersion" "$APP/Contents/Info.plist")
 echo "    highest minimum macOS of the bundled binaries: $min_macos (Info.plist: $plist_min)"
 if [ "$min_macos" != "$plist_min" ]; then
-    echo "WARNING: update LSMinimumSystemVersion in BPMtoOSC.spec to $min_macos" >&2
+    echo "WARNING: update LSMinimumSystemVersion in BPMSync.spec to $min_macos" >&2
 fi
 
 echo "==> Signing ad-hoc"
@@ -56,8 +56,8 @@ echo "==> Building $DMG"
 stage=build/dmg
 rm -rf "$stage"
 mkdir -p "$stage"
-ditto "$APP" "$stage/BPMtoOSC.app"
+ditto "$APP" "$stage/BPM Sync.app"
 ln -s /Applications "$stage/Applications"
-hdiutil create -quiet -volname BPMtoOSC -srcfolder "$stage" -ov -format UDZO "$DMG"
+hdiutil create -quiet -volname "BPM Sync" -srcfolder "$stage" -ov -format UDZO "$DMG"
 
 echo "==> Done: $APP ($(du -sh "$APP" | cut -f1)), $DMG ($(du -h "$DMG" | cut -f1))"

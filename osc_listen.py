@@ -1,4 +1,4 @@
-"""Minimal OSC listener to check BPMtoOSC output without Resolume.
+"""Minimal OSC listener to check BPM Sync output without Resolume.
 
 Usage: python osc_listen.py [ip] [port]   (defaults: 127.0.0.1 7000)
 """
@@ -15,7 +15,7 @@ BPM_ADRESS = "/composition/tempocontroller/tempo"
 def print_message(address: str, *args) -> None:
     line = f"{datetime.now():%H:%M:%S.%f}"[:-3] + f"  {address}  {args}"
 
-    # BPMtoOSC maps BPM 20..500 to 0..1 for Resolume (see OSCclient.send_osc)
+    # BPM Sync maps BPM 20..500 to 0..1 for Resolume (see OSCclient.send_osc)
     if address == BPM_ADRESS and len(args) == 1 and isinstance(args[0], float):
         line += f"  -> {args[0] * 480 + 20:.1f} BPM"
 

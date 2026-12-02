@@ -21,7 +21,7 @@ exe = EXE(
     a.scripts,
     [],
     exclude_binaries=True,
-    name='BPMtoOSC',
+    name='BPMSync',
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
@@ -40,17 +40,17 @@ coll = COLLECT(
     strip=False,
     upx=False,
     upx_exclude=[],
-    name='BPMtoOSC',
+    name='BPMSync',
 )
 app = BUNDLE(
     coll,
-    name='BPMtoOSC.app',
+    name='BPM Sync.app',
     icon=None,
-    bundle_identifier='io.github.slakkie4i20.bpmtoosc',
+    bundle_identifier='io.github.slakkie4i20.bpmsync',
     info_plist={
-        'CFBundleName': 'BPMtoOSC',
-        'CFBundleDisplayName': 'BPMtoOSC',
-        'NSMicrophoneUsageDescription': 'BPMtoOSC listens to your audio input to detect the tempo.',
+        'CFBundleName': 'BPM Sync',
+        'CFBundleDisplayName': 'BPM Sync',
+        'NSMicrophoneUsageDescription': 'BPM Sync listens to your audio input to detect the tempo.',
         'NSHighResolutionCapable': True,
         # Homebrew's Python and the compiled PyAudio / aubio modules require macOS 27
         'LSMinimumSystemVersion': '27.0',
