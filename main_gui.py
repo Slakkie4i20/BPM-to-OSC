@@ -18,7 +18,7 @@ from pathlib import Path
 from shutil import copyfile
 from subprocess import call
 from platform import system
-from time import time
+from time import time, monotonic
 from threading import Thread, Event
 
 # local
@@ -48,6 +48,9 @@ RUNNING_COLOUR = wx.Colour(0, 95, 180)
 
 # bar trigger: phrase lengths offered in the settings, custom lengths up to BARS_MAX
 BAR_PRESETS = (4, 8, 16, 32, 64)
+# BAR TRIGGER ON: bright amber with black text, unlike any other button state
+# (green / red = sync on / off, blue = running)
+BAR_TRIGGER_ON_COLOUR = wx.Colour(255, 170, 0)
 BARS_MAX = 256
 
 
@@ -151,6 +154,7 @@ class Main_Frame(wx.Frame):
         self.Read_BarTrigger_settings()
 
         # Bar trigger: counts bars at the tempo sent to Resolume, presses a key every N bars
+        self.bar_flash_until = 0.0  # counter shows the "key pressed" colour until then (monotonic)
         self.bar_runner = bar_clock.BarClockRunner(self.bar_trigger_bars,
                                                    on_phrase=self.on_bar_phrase,
                                                    on_update=self.on_bar_update)
@@ -257,10 +261,69 @@ class Main_Frame(wx.Frame):
             return
         keystroke.press(self.bar_trigger_key)
         print(f"Bar trigger: pressed {self.bar_trigger_key}")
+        wx.CallAfter(self.flash_bar_counter)
 
     def on_bar_update(self, bar):
         """New beat or change (bar clock thread): bar 1..N, None while waiting for a tempo"""
-        pass
+        wx.CallAfter(self.show_bar_counter, bar)
+
+    def on_button_bar_trigger(self, event):
+        self.set_bar_trigger_enabled(self.button_bar_trigger.GetValue())
+
+    def set_bar_trigger_enabled(self, enabled: bool):
+        """Quick toggle and settings dialog"""
+        self.bar_trigger_enabled = enabled
+        self.Save_BarTrigger_settings()
+        self.show_bar_trigger_state()
+
+    def bar_trigger_key_label(self) -> str:
+        """W, SPACE, F5"""
+        return self.bar_trigger_key.upper()
+
+    def show_bar_trigger_state(self):
+        """Toggle button and counter for the current settings (GUI thread)"""
+        if not self:  # frame already destroyed (delayed call after a flash)
+            return
+        on = self.bar_trigger_enabled and self.bar_trigger_ready()
+        button = self.button_bar_trigger
+        button.SetValue(on)
+        button.SetLabel(f"BAR TRIGGER ON  ·  {self.bar_trigger_key_label()}" if on else "BAR TRIGGER OFF")
+        if IS_MAC:
+            if on:
+                button.SetBackgroundColour(BAR_TRIGGER_ON_COLOUR)
+                button.SetForegroundColour(wx.BLACK)
+            else:
+                button.SetBackgroundColour(button_face_colour())
+                button.SetForegroundColour(wx.SystemSettings.GetColour(wx.SYS_COLOUR_GRAYTEXT))
+            button.Refresh()
+        self.show_bar_counter(self.bar_runner.bar() if self.running else None)
+
+    def show_bar_counter(self, bar=None):
+        """"Bar 5/16", "Bar –/16" while stopped or waiting for a tempo. Greyed out while off."""
+        if not self:  # frame already destroyed (queued from the clock thread)
+            return
+        if not self.running:
+            bar = None
+        text = f"Bar {bar if bar else '–'}/{self.bar_trigger_bars}"
+        if self.text_bar_counter.GetLabel() != text:
+            self.text_bar_counter.SetLabel(text)
+        on = self.bar_trigger_enabled and self.bar_trigger_ready()
+        if monotonic() < self.bar_flash_until:
+            dark = IS_MAC and wx.SystemSettings.GetAppearance().IsDark()
+            colour = BAR_TRIGGER_ON_COLOUR if dark else wx.Colour(190, 100, 0)
+        else:
+            colour = wx.SystemSettings.GetColour(wx.SYS_COLOUR_WINDOWTEXT if on else wx.SYS_COLOUR_GRAYTEXT)
+        if self.text_bar_counter.GetForegroundColour() != colour:
+            self.text_bar_counter.SetForegroundColour(colour)
+            self.text_bar_counter.Refresh()
+
+    def flash_bar_counter(self):
+        """Shows that the key was just pressed (GUI thread)"""
+        if not self:
+            return
+        self.bar_flash_until = monotonic() + 0.4
+        self.show_bar_counter(self.bar_runner.bar() if self.running else None)
+        wx.CallLater(450, self.show_bar_trigger_state)  # back to the normal colour
 
     def InitUI(self):
         """Actual GUI Setup of main config Window
@@ -383,6 +446,31 @@ class Main_Frame(wx.Frame):
 
         sizer.Add(beat_led_sizer, pos=(4, 0), span=(1, 4), flag=wx.EXPAND | wx.LEFT | wx.RIGHT, border=5)
 
+# BAR TRIGGER: quick on/off and the live bar counter
+        self.bar_trigger_sizer = wx.BoxSizer(wx.VERTICAL)
+        bar_trigger_row = wx.BoxSizer(wx.HORIZONTAL)
+        if IS_MAC:
+            self.button_bar_trigger = FlatToggleButton(panel, label='BAR TRIGGER OFF')
+            self.Bind(wx.EVT_BUTTON, self.on_button_bar_trigger, self.button_bar_trigger)
+        else:
+            self.button_bar_trigger = wx.ToggleButton(panel, label='BAR TRIGGER OFF')
+            self.Bind(wx.EVT_TOGGLEBUTTON, self.on_button_bar_trigger, self.button_bar_trigger)
+        self.button_bar_trigger.SetFont(wx.Font(14, family=wx.DEFAULT, style=wx.NORMAL, weight=wx.BOLD))
+        self.button_bar_trigger.SetMinSize(wx.Size(-1, 40))
+        bar_trigger_row.Add(self.button_bar_trigger, 2, wx.EXPAND | wx.RIGHT, border=10)
+
+        self.text_bar_counter = wx.StaticText(panel, label='', style=wx.ALIGN_CENTRE_HORIZONTAL | wx.ST_NO_AUTORESIZE)
+        self.text_bar_counter.SetFont(wx.Font(20, family=wx.DEFAULT, style=wx.NORMAL, weight=wx.BOLD))
+        self.text_bar_counter.SetMinSize(self.text_bar_counter.GetTextExtent(f'Bar {BARS_MAX}/{BARS_MAX}'))
+        bar_trigger_row.Add(self.text_bar_counter, 1, wx.ALIGN_CENTER_VERTICAL)
+        self.bar_trigger_sizer.Add(bar_trigger_row, 0, wx.EXPAND)
+        if not self.bar_trigger_ready():
+            self.button_bar_trigger.Disable()
+            self.button_bar_trigger.SetToolTip('The bar trigger is only available on macOS')
+        self.show_bar_trigger_state()
+
+        sizer.Add(self.bar_trigger_sizer, pos=(5, 0), span=(1, 4), flag=wx.EXPAND | wx.LEFT | wx.RIGHT, border=10)
+
 # SEVEN SEGMENT DISPLAYS
         sevenseg_sizer = wx.BoxSizer(orient=wx.HORIZONTAL)
 
@@ -442,7 +530,7 @@ class Main_Frame(wx.Frame):
         sevenseg_sizer.Add(self.sevenseg_button_sizer, 1, wx.EXPAND | wx.UP, 5)
         sevenseg_sizer.Add(bpm_box_sending, 3, wx.EXPAND | wx.RIGHT, 10)
 
-        sizer.Add(sevenseg_sizer, pos=(5, 0), span=(3, 4), flag=wx.EXPAND, border=10)
+        sizer.Add(sevenseg_sizer, pos=(6, 0), span=(3, 4), flag=wx.EXPAND, border=10)
 
 
 # BUTTONS: |  RE-   | +1 | -1 |
@@ -517,7 +605,7 @@ class Main_Frame(wx.Frame):
 
         button_sizer.Add(sub_button_sizer_top, 3, flag=wx.EXPAND | wx.TOP, border=-5)
         button_sizer.Add(sub_button_sizer_bot, 3, flag=wx.EXPAND, border=10)
-        sizer.Add(button_sizer, pos=(8, 0), span=(7, 4), flag=wx.EXPAND | wx.ALL ^ wx.TOP, border=10)
+        sizer.Add(button_sizer, pos=(9, 0), span=(7, 4), flag=wx.EXPAND | wx.ALL ^ wx.TOP, border=10)
 
         for b in self.buttons_to_disable:
             b.Disable()
@@ -529,7 +617,7 @@ class Main_Frame(wx.Frame):
             self.SetMaxSize(wx.Size(950, 750))
         # self.SetBackgroundColour((92,92,92))
         sizer.AddGrowableCol(2)
-        sizer.AddGrowableRow(7)
+        sizer.AddGrowableRow(8)
         panel.SetSizer(sizer)
         sizer.Fit(self)
 
@@ -731,6 +819,7 @@ class Main_Frame(wx.Frame):
 
             self.running = False
             self.bar_runner.stop()
+            self.show_bar_counter(None)
 
             # delete worker instances
             self.beatfinder.close()
@@ -900,6 +989,7 @@ class Main_Frame(wx.Frame):
         for button in self.flat_buttons:
             self.set_button_colours(button)
         self.on_ip_text(None)
+        self.show_bar_trigger_state()
 
     def new_button(self, parent, label: str):
         """Creates a push button, self drawn on macOS where native buttons don't stretch vertically
