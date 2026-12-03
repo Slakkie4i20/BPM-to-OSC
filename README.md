@@ -56,6 +56,8 @@ Why it has to be done this way:
 
 builds `dist/BPM Sync.app` and `dist/BPMSync.dmg` (bundle ID `io.github.slakkie4i20.bpmsync`). Drag the app to Applications from the DMG; an installed BPMtoOSC.app is left alone.
 
+The app and disk icon is `assets/BPMSync.icns`. It is generated from `assets/icon-source.png` by `./make_icon.sh` (cut-out, margin and shadow in `tools/prep_icon.py`); run it again after changing the artwork.
+
 ### Running from source
 
 Start the app with:
