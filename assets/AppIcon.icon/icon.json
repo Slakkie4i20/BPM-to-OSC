@@ -1,0 +1,20 @@
+{
+  "fill" : {
+    "solid" : "srgb:0.04000,0.04000,0.05000,1.00000"
+  },
+  "groups" : [
+    {
+      "layers" : [
+        {
+          "image-name" : "art.png",
+          "name" : "art"
+        }
+      ]
+    }
+  ],
+  "supported-platforms" : {
+    "squares" : [
+      "macOS"
+    ]
+  }
+}
