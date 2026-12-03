@@ -111,15 +111,25 @@ def open_accessibility_settings(event=None):
     keystroke.open_accessibility_settings()
 
 
-class BarTriggerDialog(wx.Dialog):
-    """Bar trigger settings: on/off, phrase length in bars, key, and a test press"""
+def section_heading(parent, label: str) -> wx.StaticText:
+    heading = wx.StaticText(parent, label=label)
+    heading.SetFont(heading.GetFont().Bold().Scaled(1.15))
+    return heading
 
-    def __init__(self, parent, enabled: bool, bars: int, key: str):
-        super().__init__(parent, title="Bar Trigger")
+
+class SettingsDialog(wx.Dialog):
+    """Settings: the bar trigger (on/off, bars, key, test press) and the tempo lock"""
+
+    def __init__(self, parent, enabled: bool, bars: int, key: str,
+                 lock_enabled: bool, max_jump: int, hold_seconds: int):
+        super().__init__(parent, title="Settings")
         self.test_timer = None  # wx.CallLater of a running test countdown
 
         outer = wx.BoxSizer(wx.VERTICAL)
 
+        # BAR TRIGGER
+        self.heading_bar_trigger = section_heading(self, "Bar trigger")
+        outer.Add(self.heading_bar_trigger, 0, wx.LEFT | wx.RIGHT | wx.TOP, 15)
         self.check_enabled = wx.CheckBox(self, label="Press a key every N bars")
         self.check_enabled.SetValue(enabled)
         outer.Add(self.check_enabled, 0, wx.ALL, 15)
@@ -170,6 +180,31 @@ class BarTriggerDialog(wx.Dialog):
         self.button_test = wx.Button(self, label="Test key (in 3 s)")
         self.button_test.Bind(wx.EVT_BUTTON, self.on_button_test)
         outer.Add(self.button_test, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM, 15)
+        self.bar_trigger_controls = [self.check_enabled, self.choice_bars, self.spin_bars, self.choice_key,
+                                     self.button_permission, self.button_test]
+
+        # TEMPO LOCK
+        outer.Add(wx.StaticLine(self), 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.TOP, 15)
+        outer.Add(section_heading(self, "Tempo lock"), 0, wx.LEFT | wx.RIGHT | wx.TOP, 15)
+        self.check_lock = wx.CheckBox(self, label="Hold false tempo readings back while sync is on")
+        self.check_lock.SetValue(lock_enabled)
+        outer.Add(self.check_lock, 0, wx.ALL, 15)
+        lock_grid = wx.FlexGridSizer(cols=2, vgap=10, hgap=10)
+        lock_grid.Add(wx.StaticText(self, label="Max jump (BPM)"), 0, wx.ALIGN_CENTER_VERTICAL)
+        self.spin_max_jump = wx.SpinCtrl(self, min=1, max=50, initial=max_jump)
+        lock_grid.Add(self.spin_max_jump, 0)
+        lock_grid.Add(wx.StaticText(self, label="Accept a new tempo after (s)"), 0, wx.ALIGN_CENTER_VERTICAL)
+        self.spin_hold = wx.SpinCtrl(self, min=5, max=120, initial=hold_seconds)
+        lock_grid.Add(self.spin_hold, 0)
+        outer.Add(lock_grid, 0, wx.LEFT | wx.RIGHT, 15)
+        lock_info = wx.StaticText(self, label=(
+            "Readings further than the max jump from the locked tempo are held back; a new tempo "
+            "that stays stable this long is accepted, or at once when you click the lock indicator."))
+        lock_info.SetForegroundColour(wx.SystemSettings.GetColour(wx.SYS_COLOUR_GRAYTEXT))
+        lock_info.Wrap(info.GetBestSize().width)
+        outer.Add(lock_info, 0, wx.ALL, 15)
+        self.check_lock.Bind(wx.EVT_CHECKBOX, self.on_check_lock)
+        self.on_check_lock(None)
 
         outer.Add(self.CreateStdDialogButtonSizer(wx.OK | wx.CANCEL), 0, wx.EXPAND | wx.ALL, 15)
         self.SetSizer(outer)
@@ -197,6 +232,20 @@ class BarTriggerDialog(wx.Dialog):
             self.text_permission.SetForegroundColour(parent.status_error)
             self.button_permission.Show()
         self.Fit()
+
+    def on_check_lock(self, event):
+        self.spin_max_jump.Enable(self.check_lock.GetValue())
+        self.spin_hold.Enable(self.check_lock.GetValue())
+
+    def lock_values(self):
+        """(enabled, max_jump, hold_seconds)"""
+        return self.check_lock.GetValue(), self.spin_max_jump.GetValue(), self.spin_hold.GetValue()
+
+    def disable_bar_trigger(self):
+        """Outside macOS: the tempo lock works, key presses don't"""
+        for control in self.bar_trigger_controls:
+            control.Disable()
+        self.heading_bar_trigger.SetLabel("Bar trigger (macOS only)")
 
     def on_choice_bars(self, event):
         custom = self.choice_bars.GetSelection() == len(BAR_PRESETS)
@@ -427,6 +476,15 @@ class Main_Frame(wx.Frame):
                                      'max_jump': str(self.tempo_lock_max_jump),
                                      'hold_seconds': str(self.tempo_lock_hold_seconds)}
 
+    def set_tempo_lock_settings(self, enabled: bool, max_jump: int, hold_seconds: int):
+        """From the settings dialog: saved, and applied from the next reading"""
+        self.tempo_lock_enabled, self.tempo_lock_max_jump, self.tempo_lock_hold_seconds = enabled, max_jump, hold_seconds
+        self.Save_TempoLock_settings()
+        with self.tempo_lock_mutex:
+            self.tempo_lock.configure(enabled, max_jump, hold_seconds)
+            state = self.tempo_lock.state(monotonic())
+        self.show_tempo_lock(state)
+
     def filter_tempo(self, raw_bpm: float) -> int:
         """Tempo to send for a detected reading (sync on, audio thread): through the tempo lock"""
         with self.tempo_lock_mutex:
@@ -517,13 +575,11 @@ class Main_Frame(wx.Frame):
         wx.CallAfter(self.show_bar_counter, bar)
 
     def on_button_settings(self, event):
-        """Bar trigger settings dialog"""
-        dialog = BarTriggerDialog(self, self.bar_trigger_enabled, self.bar_trigger_bars, self.bar_trigger_key)
+        """Settings dialog: bar trigger and tempo lock"""
+        dialog = SettingsDialog(self, self.bar_trigger_enabled, self.bar_trigger_bars, self.bar_trigger_key,
+                                self.tempo_lock_enabled, self.tempo_lock_max_jump, self.tempo_lock_hold_seconds)
         if not self.bar_trigger_ready():
-            for child in dialog.GetChildren():
-                if child.GetId() != wx.ID_CANCEL:
-                    child.Disable()
-            dialog.SetTitle("Bar Trigger (macOS only)")
+            dialog.disable_bar_trigger()
         if dialog.ShowModal() == wx.ID_OK:
             enabled, bars, key = dialog.values()
             self.bar_trigger_key = key
@@ -531,6 +587,7 @@ class Main_Frame(wx.Frame):
                 self.bar_trigger_bars = bars
                 self.bar_runner.set_bars(bars)
             self.set_bar_trigger_enabled(enabled)  # saves and redraws
+            self.set_tempo_lock_settings(*dialog.lock_values())
         dialog.cancel_test()
         dialog.Destroy()
 
@@ -686,7 +743,7 @@ class Main_Frame(wx.Frame):
         self.button_settings = self.new_button(panel, '⚙')
         self.button_settings.SetFont(wx.Font(22, family=wx.DEFAULT, style=wx.NORMAL, weight=wx.NORMAL))
         self.button_settings.SetMinSize(wx.Size(48, 48))
-        self.button_settings.SetToolTip('Bar trigger settings')
+        self.button_settings.SetToolTip('Settings')
         self.Bind(wx.EVT_BUTTON, self.on_button_settings, self.button_settings)
         top_row.Add(self.button_settings, 0, wx.LEFT | wx.TOP, border=10)
         sizer.Add(top_row, pos=(0, 0), span=(2, 4), flag=wx.EXPAND | wx.TOP | wx.LEFT | wx.RIGHT, border=10)
