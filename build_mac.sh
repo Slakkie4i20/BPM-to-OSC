@@ -7,14 +7,15 @@ ROOT=$(pwd)
 PY=.venv/bin/python
 APP="dist/BPM Sync.app"
 DMG=dist/BPMSync.dmg
-ICNS=assets/BPMSync.icns  # app and disk icon, made by make_icon.sh
+ICNS=assets/BPMSync.icns     # disk icon and fallback app icon, made by make_icon.sh
+APPICON=assets/AppIcon.icon  # app icon for macOS 26+, compiled into Assets.car with Xcode's actool
 
 if [ ! -x "$PY" ]; then
     echo "No .venv found in $ROOT, see the README section \"macOS\" for setup." >&2
     exit 1
 fi
-if [ ! -f "$ICNS" ]; then
-    echo "$ICNS is missing, run ./make_icon.sh" >&2
+if [ ! -f "$ICNS" ] || [ ! -f "$APPICON/icon.json" ]; then
+    echo "$ICNS or $APPICON is missing, run ./make_icon.sh" >&2
     exit 1
 fi
 
@@ -74,6 +75,33 @@ if [ "$min_macos" != "$plist_min" ]; then
     echo "WARNING: update LSMinimumSystemVersion in BPMSync.spec to $min_macos" >&2
 fi
 
+echo "==> Adding the macOS 26+ app icon (Assets.car)"
+# macOS 26+ shows an app that only has an .icns on a grey plate at some sizes. Without
+# Xcode (actool) the app keeps BPMSync.icns: a warning, not an error.
+car=build/appicon
+rm -rf "$car"
+mkdir -p "$car"
+icon_problem=
+if ! xcrun --find actool > /dev/null 2>&1; then
+    icon_problem="actool not found: it comes with Xcode, the Command Line Tools alone don't have it"
+elif ! xcrun actool "$APPICON" --compile "$car" --platform macosx --minimum-deployment-target "$plist_min" \
+        --app-icon AppIcon --output-partial-info-plist "$car/partial.plist" > "$car/actool.log" 2>&1 \
+        || [ ! -f "$car/Assets.car" ] \
+        || [ "$(/usr/libexec/PlistBuddy -c "Print :CFBundleIconName" "$car/partial.plist" 2>/dev/null)" != AppIcon ]; then
+    icon_problem="actool could not compile $APPICON (Xcode 26 or newer needed), see $car/actool.log"
+fi
+if [ -z "$icon_problem" ]; then
+    cp "$car/Assets.car" "$APP/Contents/Resources/Assets.car"
+    /usr/libexec/PlistBuddy -c "Add :CFBundleIconName string AppIcon" "$APP/Contents/Info.plist"
+    app_icon="Assets.car (AppIcon), fallback $icon_file"
+else
+    echo "WARNING: $icon_problem." >&2
+    echo "WARNING: the app keeps only $icon_file as its icon. It builds and works normally, but on" >&2
+    echo "WARNING: macOS 26+ Finder and the Dock may show the icon small on a grey plate." >&2
+    app_icon="$icon_file only (no Assets.car, see the warning above)"
+fi
+echo "    $app_icon"
+
 echo "==> Signing ad-hoc"
 # no hardened runtime (ad-hoc builds can't be notarized), so no audio-input entitlement needed
 codesign --force --deep --sign - "$APP"
@@ -104,3 +132,4 @@ icon = AppKit.NSImage.alloc().initWithContentsOfFile_(sys.argv[1])
 sys.exit(0 if AppKit.NSWorkspace.sharedWorkspace().setIcon_forFile_options_(icon, sys.argv[2], 0) else 1)' "$ICNS" "$DMG"
 
 echo "==> Done: $APP ($(du -sh "$APP" | cut -f1)), $DMG ($(du -h "$DMG" | cut -f1))"
+echo "    app icon: $app_icon"
