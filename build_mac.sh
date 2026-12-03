@@ -7,9 +7,14 @@ ROOT=$(pwd)
 PY=.venv/bin/python
 APP="dist/BPM Sync.app"
 DMG=dist/BPMSync.dmg
+ICNS=assets/BPMSync.icns  # app and disk icon, made by make_icon.sh
 
 if [ ! -x "$PY" ]; then
     echo "No .venv found in $ROOT, see the README section \"macOS\" for setup." >&2
+    exit 1
+fi
+if [ ! -f "$ICNS" ]; then
+    echo "$ICNS is missing, run ./make_icon.sh" >&2
     exit 1
 fi
 
@@ -28,10 +33,24 @@ for mod in _CoreGraphics _HIServices; do
     fi
 done
 
+echo "==> Checking the app icon"
+icon_file=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIconFile" "$APP/Contents/Info.plist")
+if ! cmp -s "$ICNS" "$APP/Contents/Resources/$icon_file"; then
+    echo "ERROR: the bundle's icon ($icon_file) is not $ICNS" >&2
+    exit 1
+fi
+echo "    $icon_file"
+
 echo "==> Checking that no binary links to Homebrew or the venv"
 macho_files=$(mktemp)
 bad_links=$(mktemp)
-trap 'rm -f "$macho_files" "$bad_links"' EXIT
+mnt=build/dmg-mount
+mounted=
+cleanup() {
+    rm -f "$macho_files" "$bad_links"
+    if [ -n "$mounted" ]; then hdiutil detach -quiet -force "$mnt" || true; fi
+}
+trap cleanup EXIT
 find "$APP" -type f | while read -r f; do
     if file -b "$f" | grep -q Mach-O; then echo "$f"; fi
 done > "$macho_files"
@@ -61,11 +80,27 @@ codesign --force --deep --sign - "$APP"
 codesign --verify --deep --strict "$APP"
 
 echo "==> Building $DMG"
+# the app next to a link to /Applications (drag to install), and the disk icon
 stage=build/dmg
-rm -rf "$stage"
-mkdir -p "$stage"
+rw=build/BPMSync-rw.dmg
+rm -rf "$stage" "$rw"
+mkdir -p "$stage" "$mnt"
 ditto "$APP" "$stage/BPM Sync.app"
 ln -s /Applications "$stage/Applications"
-hdiutil create -quiet -volname "BPM Sync" -srcfolder "$stage" -ov -format UDZO "$DMG"
+cp "$ICNS" "$stage/.VolumeIcon.icns"
+hdiutil create -quiet -volname "BPM Sync" -srcfolder "$stage" -ov -format UDRW "$rw"
+# the volume only shows .VolumeIcon.icns with the custom icon flag on its root
+hdiutil attach -quiet -readwrite -noverify -noautoopen -nobrowse -mountpoint "$mnt" "$rw"
+mounted=1
+SetFile -a C "$mnt"
+hdiutil detach -quiet "$mnt"
+mounted=
+hdiutil convert -quiet "$rw" -format UDZO -ov -o "$DMG"
+rm -f "$rw"
+# icon of the .dmg file itself, kept in its resource fork: survives copying on a Mac,
+# AirDrop and zip, but most web uploads / downloads drop it (Finder then shows the default)
+"$PY" -c 'import sys, AppKit
+icon = AppKit.NSImage.alloc().initWithContentsOfFile_(sys.argv[1])
+sys.exit(0 if AppKit.NSWorkspace.sharedWorkspace().setIcon_forFile_options_(icon, sys.argv[2], 0) else 1)' "$ICNS" "$DMG"
 
 echo "==> Done: $APP ($(du -sh "$APP" | cut -f1)), $DMG ($(du -h "$DMG" | cut -f1))"
