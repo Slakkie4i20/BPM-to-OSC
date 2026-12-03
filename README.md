@@ -56,7 +56,12 @@ Why it has to be done this way:
 
 builds `dist/BPM Sync.app` and `dist/BPMSync.dmg` (bundle ID `io.github.slakkie4i20.bpmsync`). Drag the app to Applications from the DMG; an installed BPMtoOSC.app is left alone.
 
-The app and disk icon is `assets/BPMSync.icns`. It is generated from `assets/icon-source.png` by `./make_icon.sh` (cut-out, margin and shadow in `tools/prep_icon.py`); run it again after changing the artwork.
+The icons are generated from `assets/icon-source.png` by `./make_icon.sh` (image steps in `tools/prep_icon.py`); run it again after changing the artwork:
+
+- `assets/AppIcon.icon`: the app icon for macOS 26 and later, an Icon Composer icon with the artwork as one full-bleed layer. macOS draws the rounded shape, edge and shadow. `build_mac.sh` compiles it into the app's `Assets.car` with Xcode's `actool`.
+- `assets/BPMSync.icns`: the disk image and volume icon, and the fallback app icon.
+
+Building with the app icon needs **Xcode** (26 or newer), not only the Command Line Tools. Without it, `build_mac.sh` still builds and prints a warning. The app then has only the `.icns`, which macOS 26+ shows on a grey plate at some sizes in Finder and the Dock.
 
 ### Running from source
 
