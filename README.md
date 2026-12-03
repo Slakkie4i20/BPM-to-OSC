@@ -136,10 +136,29 @@ Limits:
 - While an app has **Secure Keyboard Entry** on (Terminal's menu option, password fields), macOS may block the key presses.
 - Modifier keys are never sent along. Holding ⌘ while the key fires still sends a plain W, not ⌘W.
 
+### Tempo lock
+
+With **SYNC ON**, false tempo readings (typically in breakdowns, e.g. 120 inside a 148 track) would go straight to Resolume. The tempo lock holds them back. It is **on by default**. Switch it off or change it under **⚙ → Tempo lock**.
+
+- After START, every reading is sent as before until 8 beats in a row agree within ±2 BPM. Then it **locks** onto that tempo.
+- While locked, readings within the **max jump** (default 10 BPM) of the locked tempo are sent as normal, so DJ pitch changes are followed. Half and double readings (74 or 296 at 148) count as the same tempo.
+- A reading further away is **held back**: the last good tempo keeps being sent. Resolume and the bar trigger's bar counter keep running at it, so phrases stay aligned through the breakdown.
+- A different tempo that stays stable (±2 BPM, no gaps over 4 s) for **90 seconds** (adjustable, 5 to 120) is accepted as a real track change.
+- The indicator next to the bar counter shows the state:
+  - **LOCKING 5/8**;
+  - **LOCKED 148** (teal);
+  - **LOCKED 148 / holding 128 · 12/90 s** (violet), while a different tempo is held back.
+
+  Its numbers are detected tempos, before the 1/2 halving. The LIVE display always shows the raw detected tempo, SEND what is sent.
+- **Release by hand: click the indicator.** A held tempo is accepted and sent at once. Then it locks again after 8 consistent beats. This changes the tempo only: RESYNC BAR stays separate and only resets the bar (phase), and a release doesn't reset the bar counter.
+- TAP, +1/-1, x2 and /2 work as before (they switch sync off, and the lock only works with sync on). START, STOP and switching sync back on start the lock over.
+
+The settings are saved in the `[TEMPO_LOCK]` section of `lastsession.ini` (`enabled`, `max_jump`, `hold_seconds`).
+
 ### Tests
 
 ```sh
 .venv/bin/python -m unittest discover tests
 ```
 
-Covers the bar counter (timing, tempo changes, RESYNC, halftime) and the key events. The tests never post a key press.
+Covers the bar counter (timing, tempo changes, RESYNC, halftime), the key events and the tempo lock (simulated breakdowns, track changes, half/double readings, pitch drift, release, and the path from the beat detector to Resolume and the bar counter). The tests never post a key press, open an audio stream or send OSC.
