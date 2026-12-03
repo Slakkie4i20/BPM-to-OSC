@@ -115,30 +115,32 @@ class BeatDetector:
         if beat[0]:
             
             self.beat_counter += 1
-            # extract bpm
-            self.bpm = round(self.tempo.get_bpm())
+            # extract bpm (raw for the tempo lock, rounded for LIVE and the range check)
+            raw_bpm = self.tempo.get_bpm()
+            self.bpm = round(raw_bpm)
 
             if self.bpm > 20 and self.bpm < 200 and self.parent.running:
                 if self.parent.sync:
 
-                    # SEND to osc and BOTH display if sync is on
-                    
-                    self.parent.send_bpm = self.bpm
-                                        
+                    # SEND to osc and BOTH display if sync is on. LIVE shows the raw tempo, SEND and
+                    # Resolume get it through the tempo lock (false readings in breakdowns held back)
+                    send = self.parent.filter_tempo(raw_bpm)
+                    self.parent.send_bpm = send
+
                     self.parent.update_bpm_display(self.bpm, send_to="live", Blink=True)
                     
                     if self.parent.beat_divider == 1:
-                        self.parent.send_tempo(self.bpm)
+                        self.parent.send_tempo(send)
                         
-                        self.parent.update_bpm_display(self.bpm, send_to="send", Blink=True) # send bpm to send display
+                        self.parent.update_bpm_display(send, send_to="send", Blink=True) # send bpm to send display
                         
                         self.parent.next_led()
 
                     
                     elif (self.beat_counter + 1) % self.parent.beat_divider == 0:
-                        self.parent.send_tempo(self.bpm // self.parent.beat_divider)
+                        self.parent.send_tempo(send // self.parent.beat_divider)
                         
-                        self.parent.update_bpm_display(self.bpm // self.parent.beat_divider, send_to="send", Blink=True) # send bpm to send display
+                        self.parent.update_bpm_display(send // self.parent.beat_divider, send_to="send", Blink=True) # send bpm to send display
                         
                         self.parent.next_led()
 

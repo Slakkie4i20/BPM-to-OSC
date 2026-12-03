@@ -19,11 +19,12 @@ from shutil import copyfile
 from subprocess import call
 from platform import system
 from time import time, monotonic
-from threading import Thread, Event
+from threading import Thread, Event, Lock
 
 # local
 from sevensegment import SevenSegmentDisp
 import bar_clock
+import tempo_lock
 import beatfinder
 import keystroke
 import osc_client
@@ -301,6 +302,12 @@ class Main_Frame(wx.Frame):
         self.Copy_BPMtoOSC_ini()
         self.Read_LastSession_ini()
         self.Read_BarTrigger_settings()
+        self.Read_TempoLock_settings()
+
+        # Tempo lock (sync on): holds false readings back, fed from the audio thread
+        self.tempo_lock = tempo_lock.TempoLock(self.tempo_lock_enabled, self.tempo_lock_max_jump,
+                                               self.tempo_lock_hold_seconds)
+        self.tempo_lock_mutex = Lock()
 
         # Bar trigger: counts bars at the tempo sent to Resolume, presses a key every N bars
         self.bar_flash_until = 0.0  # counter shows the "key pressed" colour until then (monotonic)
@@ -392,6 +399,61 @@ class Main_Frame(wx.Frame):
         self.config['BAR_TRIGGER'] = {'enabled': str(self.bar_trigger_enabled).lower(),
                                       'bars': str(self.bar_trigger_bars),
                                       'key': self.bar_trigger_key}
+
+    def Read_TempoLock_settings(self):
+        """Tempo lock settings from [TEMPO_LOCK], invalid or missing values fall back to
+        the defaults: on, max jump 10 BPM, accept a new tempo after 90 s
+        """
+        if not self.config.has_section('TEMPO_LOCK'):
+            self.config['TEMPO_LOCK'] = {}
+        section = self.config['TEMPO_LOCK']
+
+        def number(key, low, high, default):
+            value = section.get(key, '').strip()
+            return int(value) if value.isdigit() and low <= int(value) <= high else default
+
+        enabled = section.get('enabled', 'true').strip().lower()
+        self.tempo_lock_enabled = enabled not in ('0', 'no', 'false', 'off')
+        self.tempo_lock_max_jump = number('max_jump', 1, 50, tempo_lock.MAX_JUMP_DEFAULT)
+        self.tempo_lock_hold_seconds = number('hold_seconds', 5, 120, tempo_lock.HOLD_SECONDS_DEFAULT)
+        self.Save_TempoLock_settings()
+
+    def Save_TempoLock_settings(self):
+        """Into self.config, written to lastsession.ini on close"""
+        self.config['TEMPO_LOCK'] = {'enabled': str(self.tempo_lock_enabled).lower(),
+                                     'max_jump': str(self.tempo_lock_max_jump),
+                                     'hold_seconds': str(self.tempo_lock_hold_seconds)}
+
+    def filter_tempo(self, raw_bpm: float) -> int:
+        """Tempo to send for a detected reading (sync on, audio thread): through the tempo lock"""
+        with self.tempo_lock_mutex:
+            now = monotonic()
+            bpm = self.tempo_lock.update(raw_bpm, now)
+            state = self.tempo_lock.state(now)
+        wx.CallAfter(self.show_tempo_lock, state)
+        return bpm
+
+    def reset_tempo_lock(self):
+        """START, STOP and sync switched back on: lock again from scratch"""
+        with self.tempo_lock_mutex:
+            self.tempo_lock.reset()
+            state = self.tempo_lock.state(monotonic())
+        self.show_tempo_lock(state)
+
+    def release_tempo_lock(self):
+        """Manual release: a held tempo is accepted and sent at once, then it locks again"""
+        with self.tempo_lock_mutex:
+            accepted = self.tempo_lock.release()
+            state = self.tempo_lock.state(monotonic())
+        if accepted is not None and self.running and self.sync:
+            self.send_bpm = accepted
+            self.send_tempo(accepted // self.beat_divider)
+            self.update_bpm_display(accepted // self.beat_divider, send_to="send")
+        self.show_tempo_lock(state)
+
+    def show_tempo_lock(self, state):
+        """Lock indicator (GUI thread)"""
+        pass
 
     def send_tempo(self, bpm):
         """Sends the tempo to Resolume (any thread). The bar clock follows exactly what was
@@ -1027,6 +1089,7 @@ class Main_Frame(wx.Frame):
                 b.Enable()
 
             self.running = True
+            self.reset_tempo_lock()
 
             # bar 1 starts now. With sync on the tempo comes with the first detected beat, with sync
             # off Resolume already has send_bpm (the send thread only sends changes)
@@ -1037,6 +1100,7 @@ class Main_Frame(wx.Frame):
 
             self.running = False
             self.bar_runner.stop()
+            self.reset_tempo_lock()
             self.show_bar_counter(None)
 
             # delete worker instances
@@ -1163,6 +1227,7 @@ class Main_Frame(wx.Frame):
         #start sync
         elif state and not self.sync:
             self.bpm_thread_wait_and_terminate.set()  # setting thread terminating event
+            self.reset_tempo_lock()  # back to automatic tempo: lock again from scratch
             self.sync = False
             self.sync = True
             self.set_sync_colours(True)
