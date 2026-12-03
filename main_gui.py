@@ -52,6 +52,9 @@ BAR_PRESETS = (4, 8, 16, 32, 64)
 # BAR TRIGGER ON: bright amber with black text, unlike any other button state
 # (green / red = sync on / off, blue = running)
 BAR_TRIGGER_ON_COLOUR = wx.Colour(255, 170, 0)
+# tempo lock indicator: teal = locked, violet = a different tempo is being held back
+TEMPO_LOCKED_COLOUR = wx.Colour(0, 128, 128)
+TEMPO_HOLDING_COLOUR = wx.Colour(125, 60, 200)
 BARS_MAX = 256
 
 
@@ -451,9 +454,39 @@ class Main_Frame(wx.Frame):
             self.update_bpm_display(accepted // self.beat_divider, send_to="send")
         self.show_tempo_lock(state)
 
-    def show_tempo_lock(self, state):
-        """Lock indicator (GUI thread)"""
-        pass
+    def on_button_tempo_lock(self, event):
+        """Click on the lock indicator: release (only while it is active)"""
+        if self.running and self.sync and self.tempo_lock.enabled:
+            self.release_tempo_lock()
+
+    def show_tempo_lock(self, state=None):
+        """Lock indicator (GUI thread). state: a tempo_lock.LockState, None = the last one"""
+        if not self:  # frame already destroyed (queued from the audio thread)
+            return
+        if state is not None:
+            self.tempo_lock_state = state
+        state = self.tempo_lock_state
+        button = self.button_tempo_lock
+        text = wx.SystemSettings.GetColour(wx.SYS_COLOUR_BTNTEXT)
+        grey = wx.SystemSettings.GetColour(wx.SYS_COLOUR_GRAYTEXT)
+        if state is None or state.status == tempo_lock.OFF or not self.sync:
+            label, fill, colour = "TEMPO LOCK OFF", None, grey
+        elif not self.running:
+            label, fill, colour = "TEMPO LOCK", None, grey  # on, starts locking at START
+        elif state.status == tempo_lock.ACQUIRING:
+            label, fill, colour = f"LOCKING {min(state.acquire_count, tempo_lock.LOCK_BEATS)}/{tempo_lock.LOCK_BEATS}", None, text
+        elif state.status == tempo_lock.HOLDING:
+            label = (f"LOCKED {state.locked_bpm}\n"
+                     f"holding {state.candidate_bpm} · {int(state.held_for)}/{state.hold_seconds} s")
+            fill, colour = TEMPO_HOLDING_COLOUR, wx.WHITE
+        else:
+            label, fill, colour = f"LOCKED {state.locked_bpm}", TEMPO_LOCKED_COLOUR, wx.WHITE
+        if button.GetLabel() != label:
+            button.SetLabel(label)
+        if IS_MAC:
+            button.SetBackgroundColour(fill if fill is not None else button_face_colour())
+            button.SetForegroundColour(colour)
+            button.Refresh()
 
     def send_tempo(self, bpm):
         """Sends the tempo to Resolume (any thread). The bar clock follows exactly what was
@@ -729,8 +762,26 @@ class Main_Frame(wx.Frame):
         self.text_bar_counter = wx.StaticText(panel, label='', style=wx.ALIGN_CENTRE_HORIZONTAL | wx.ST_NO_AUTORESIZE)
         self.text_bar_counter.SetFont(wx.Font(20, family=wx.DEFAULT, style=wx.NORMAL, weight=wx.BOLD))
         self.text_bar_counter.SetMinSize(self.text_bar_counter.GetTextExtent(f'Bar {BARS_MAX}/{BARS_MAX}'))
-        bar_trigger_row.Add(self.text_bar_counter, 1, wx.ALIGN_CENTER_VERTICAL)
+        bar_trigger_row.Add(self.text_bar_counter, 1, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, border=10)
+
+        # TEMPO LOCK indicator, click = release
+        lock_font = wx.Font(13, family=wx.DEFAULT, style=wx.NORMAL, weight=wx.BOLD)
+        if IS_MAC:
+            self.button_tempo_lock = FlatButton(panel, 'TEMPO LOCK OFF')
+        else:
+            self.button_tempo_lock = wx.Button(panel, label='TEMPO LOCK OFF')
+        self.button_tempo_lock.SetFont(lock_font)
+        widest = self.button_tempo_lock.GetFullTextExtent('holding 200 · 120/120 s', lock_font)[0]
+        self.button_tempo_lock.SetMinSize(wx.Size(widest + 24, 48))
+        self.button_tempo_lock.SetToolTip(
+            "Tempo lock (sync on): holds false tempo readings back, e.g. in breakdowns.\n"
+            "Click to release it: a held tempo is accepted at once, then it locks again after 8 beats.\n"
+            "The numbers are detected tempos, before the 1/2 halving.")
+        self.Bind(wx.EVT_BUTTON, self.on_button_tempo_lock, self.button_tempo_lock)
+        bar_trigger_row.Add(self.button_tempo_lock, 0, wx.EXPAND)
         self.bar_trigger_sizer.Add(bar_trigger_row, 0, wx.EXPAND)
+        self.tempo_lock_state = None  # last state shown
+        self.show_tempo_lock(self.tempo_lock.state(monotonic()))
 
         # shown while the bar trigger is on but macOS would drop its key presses
         self.permission_row = wx.BoxSizer(wx.HORIZONTAL)
@@ -1222,6 +1273,7 @@ class Main_Frame(wx.Frame):
             
             #self.button_halftime.SetValue(False)
             self.button_halftime.Disable()
+            self.show_tempo_lock()  # inactive while sync is off
             #self.on_button_halftime(None)
 
         #start sync
@@ -1275,6 +1327,7 @@ class Main_Frame(wx.Frame):
         self.show_bar_trigger_state()
         self.update_permission_banner()
         self.text_permission.Refresh()
+        self.show_tempo_lock()
 
     def new_button(self, parent, label: str):
         """Creates a push button, self drawn on macOS where native buttons don't stretch vertically
